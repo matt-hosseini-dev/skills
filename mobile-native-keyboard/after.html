@@ -1,0 +1,58 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Demo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui;background:#fafafa;color:#18181b}
+.art{height:250px;background:linear-gradient(135deg,#c7d2fe,#fbcfe8)}main{padding:24px 20px 32px}
+h1{font-size:28px;line-height:1.2;margin:0 0 4px}p{margin:0 0 24px;color:#52525b}label{display:block;font-weight:500;font-size:14px;margin-bottom:6px}
+input,button{width:100%;height:48px;border-radius:10px;font:inherit}input{border:1px solid #d4d4d8;padding:0 14px;background:#fff}
+input:focus{outline:2px solid #6366f1;outline-offset:-1px}input[aria-invalid=true]{border-color:#dc2626;outline-color:#dc2626}
+.err{color:#b91c1c;font-size:14px;min-height:0;margin:6px 0 0}.row{display:flex;justify-content:space-between;font-size:14px;margin:14px 0 24px;color:#4f46e5}
+button{border:0;background:#18181b;color:#fff;font-weight:500}button:disabled{opacity:.5}</style></head><body>
+<div class="art"></div><main><h1>Find your booking</h1><p>It is in your confirmation email</p><form novalidate>
+<label for="pw">Booking number</label><input id="pw" inputmode="numeric" autocomplete="off" enterkeyhint="next"><div class="err" role="alert"></div>
+<label for="ln" style="margin-top:20px">Last name</label><input id="ln" autocomplete="off" enterkeyhint="go"><div class="row"><span>Where is my number?</span><span>Get help</span></div>
+<button type="submit">Find booking</button></form></main>
+<script>{const f=document.querySelector("form"),i=f.pw??document.getElementById("pw"),b=f.querySelector("button"),e=f.querySelector(".err");
+f.addEventListener("submit",ev=>{ev.preventDefault();b.disabled=true;setTimeout(()=>{b.disabled=false;i.setAttribute("aria-invalid","true");e.textContent="We can’t find that booking. Check the number.";i.focus()},700)})}</script><script type="module">const vv = window.visualViewport;
+const form = document.querySelector("form");
+let full = vv.height; // the visible height with the keyboard closed
+let width = innerWidth;
+let timer;
+
+const keyboardOpen = () => full - vv.height > 150;
+
+function reveal() {
+  const field = document.activeElement;
+  if (!keyboardOpen() || !form.contains(field) || !field.matches("input, textarea")) return;
+  const submit = form.querySelector('[type="submit"]');
+  // Rects are relative to the layout viewport; the visible part starts at offsetTop.
+  const above = (field.labels?.[0] ?? field).getBoundingClientRect().top - 12 - vv.offsetTop;
+  const below = submit.getBoundingClientRect().bottom + 12 - (vv.offsetTop + vv.height);
+  const by = above < 0 ? above : Math.min(above, Math.max(below, 0));
+  if (Math.abs(by) < 1) return;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollBy({ top: by, behavior: calm ? "auto" : "smooth" });
+}
+
+// The browser scrolls to the field too. Start during its scroll and the two add up.
+function whenStill(last) {
+  clearTimeout(timer);
+  timer = setTimeout(() => (vv.pageTop === last ? reveal() : whenStill(vv.pageTop)), 200);
+}
+
+vv.addEventListener("resize", () => {
+  if (vv.scale !== 1) return; // pinch zoom shrinks it as well
+  if (innerWidth !== width) [full, width] = [0, innerWidth]; // rotated
+  full = Math.max(full, vv.height);
+  // Room to scroll: a short page can't move its button above the keyboard otherwise.
+  const covered = document.documentElement.clientHeight - vv.height;
+  document.body.style.paddingBottom = keyboardOpen() ? `${Math.max(covered, 0)}px` : "";
+  whenStill();
+});
+form.addEventListener("focusin", () => whenStill());
+new ResizeObserver(() => whenStill()).observe(form); // an error text or a new step
+
+// Pressing a button blurs the field, which closes the keyboard. The click still fires.
+form.addEventListener("mousedown", (event) => {
+  if (keyboardOpen() && event.target.closest("button")) event.preventDefault();
+});
+</script></body></html>
