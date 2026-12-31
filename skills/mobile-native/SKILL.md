@@ -1,6 +1,6 @@
 ---
 name: mobile-native
-description: Make a web app feel native on a phone — the small CSS and meta-tag fixes that separate "a website in a browser" from something that feels installed. Covers sticky hover states, tap highlight flashes, the 100vh bug, inputs that zoom the page, laggy taps, pull-to-refresh hijacking scroll, content under the notch, long-press selecting button text, carousels that scroll the wrong way, mismatched status bars, and the rule that you test on real hardware. Use when a web app is being built for or reviewed on mobile, when something "works in Chrome but feels wrong on my phone", when building a PWA, a bottom sheet, a carousel, a full-screen layout, or any touch interaction. For motion itself use emil-design-eng; for React Native use animate-expo.
+description: Make a web app feel native on a phone — the small CSS and meta-tag fixes that separate "a website in a browser" from something that feels installed. Covers sticky hover states, tap highlight flashes, the 100vh bug, inputs that zoom the page, a keyboard that hides the submit button or makes the screen jump, laggy taps, pull-to-refresh hijacking scroll, content under the notch, long-press selecting button text, carousels that scroll the wrong way, mismatched status bars, and the rule that you test on real hardware. Use when a web app is being built for or reviewed on mobile, when something "works in Chrome but feels wrong on my phone", when building a PWA, a bottom sheet, a carousel, a full-screen layout, or any touch interaction. For motion itself use emil-design-eng; for React Native use animate-expo.
 ---
 
 # Feeling Native On Mobile
@@ -50,6 +50,7 @@ Start here. Match what the user is seeing, then read the matching section for th
 | Long-press selects button text | Add `user-select: none` |
 | Carousel scrolls vertically | `touch-action: pan-y` on the gesture surface |
 | Status bar color doesn't match | `theme-color` per color scheme |
+| Keyboard hides the button, or closes and reopens on an error | Reveal field and button together, keep focus in the field |
 | Right in Chrome, wrong on phone | Test on real hardware |
 
 ## The Fixes
@@ -235,7 +236,68 @@ The status bar and the browser chrome take their color from `theme-color`. One v
 
 Match the value to the color at the very top of your page — the header background, not the brand color. In Next.js set it through the `viewport` export (`themeColor: [{ media, color }]`). If the app switches theme with a class rather than the OS setting, update the tag from JavaScript on toggle. For an installed PWA, set the manifest's `theme_color`/`background_color` to the same colors; `apple-mobile-web-app-status-bar-style` picks `default`, `black`, or `black-translucent`.
 
-### 11. Right in Chrome, wrong on phone
+### 11. Keyboard hides the button, or the screen jumps
+
+The keyboard takes half the screen, and the browser only promises to show the focused field. The submit button below it stays hidden. Then the user taps it, and a second problem starts: the tap moves focus to the button, the keyboard closes, and the page slides down. If the value was wrong, your code focuses the field again, the keyboard comes back, and the page slides up. One typo, two jumps.
+
+Four rules:
+
+- **Show the field and its submit button together.** If both don't fit, show the field's label at the top, and consider splitting the form into steps.
+- **Let the browser scroll first.** It scrolls to the focused field by itself. A `scrollBy` started during that scroll adds to it and can push the field under the address bar. Wait until `visualViewport.pageTop` stops changing, then scroll only if something is still hidden.
+- **Keep the keyboard open when a button is pressed.** `preventDefault()` on `mousedown` keeps focus in the field; the click still fires. Do it only while the keyboard is open.
+- **Check again when the form changes height.** An error text or the next step can push the button back under the keyboard.
+
+```js
+const vv = window.visualViewport;
+const form = document.querySelector("form");
+let full = vv.height; // the visible height with the keyboard closed
+let width = innerWidth;
+let timer;
+
+const keyboardOpen = () => full - vv.height > 150;
+
+function reveal() {
+  const field = document.activeElement;
+  if (!keyboardOpen() || !form.contains(field) || !field.matches("input, textarea")) return;
+  const submit = form.querySelector('[type="submit"]');
+  // Rects are relative to the layout viewport; the visible part starts at offsetTop.
+  const above = (field.labels?.[0] ?? field).getBoundingClientRect().top - 12 - vv.offsetTop;
+  const below = submit.getBoundingClientRect().bottom + 12 - (vv.offsetTop + vv.height);
+  const by = above < 0 ? above : Math.min(above, Math.max(below, 0));
+  if (Math.abs(by) < 1) return;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollBy({ top: by, behavior: calm ? "auto" : "smooth" });
+}
+
+// The browser scrolls to the field too. Start during its scroll and the two add up.
+function whenStill(last) {
+  clearTimeout(timer);
+  timer = setTimeout(() => (vv.pageTop === last ? reveal() : whenStill(vv.pageTop)), 200);
+}
+
+vv.addEventListener("resize", () => {
+  if (vv.scale !== 1) return; // pinch zoom shrinks it as well
+  if (innerWidth !== width) [full, width] = [0, innerWidth]; // rotated
+  full = Math.max(full, vv.height);
+  // Room to scroll: a short page can't move its button above the keyboard otherwise.
+  const covered = document.documentElement.clientHeight - vv.height;
+  document.body.style.paddingBottom = keyboardOpen() ? `${Math.max(covered, 0)}px` : "";
+  whenStill();
+});
+form.addEventListener("focusin", () => whenStill());
+new ResizeObserver(() => whenStill()).observe(form); // an error text or a new step
+
+// Pressing a button blurs the field, which closes the keyboard. The click still fires.
+form.addEventListener("mousedown", (event) => {
+  if (keyboardOpen() && event.target.closest("button")) event.preventDefault();
+});
+```
+
+This works with and without `interactive-widget=resizes-content`. If the project already has a `visualViewport` hook, extend it; two of them will fight over the scroll.
+
+Test one full round on a phone: focus the field, submit a wrong value, fix it, submit again, close the keyboard. The keyboard should stay open until the user closes it or the form is done. A fake `visualViewport` on a desktop doesn't show the browser's own scroll, so it passes when the phone fails.
+
+### 12. Right in Chrome, wrong on phone
 
 Nothing above reproduces in device emulation. Sticky hover, the tap highlight, the URL bar's effect on `vh`, input zoom, the click delay, overscroll, safe areas, the software keyboard — every one is a real-hardware behavior.
 
@@ -299,6 +361,7 @@ Self-check before you finish.
 | `touch-action: none` on something the user needs to scroll past | `pan-x` / `pan-y` |
 | `env(safe-area-inset-*)` without `viewport-fit=cover` | Add the meta tag or the value is `0` |
 | One `theme-color` for both schemes | One per `prefers-color-scheme` |
+| Scrolling to a field while the browser is still scrolling to it | Wait until `visualViewport.pageTop` is still |
 | User-agent sniffing to detect touch | `(hover)` / `(pointer)` media queries |
 | Declaring it fixed from device emulation | Real hardware |
 
